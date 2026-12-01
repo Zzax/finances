@@ -90,9 +90,12 @@
   .banner[hidden]{display:none}
   .ystats{display:grid;gap:12px;grid-template-columns:repeat(3,1fr);margin-top:12px}
   .ystats .stat b{font-size:1.05rem}
-  #editTx{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;z-index:9;background:rgba(0,0,0,.88)}
-  #editTx[hidden]{display:none}
-  #ef input,#ef select{width:100%}
+  #editTx,#editRec{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;z-index:9;background:rgba(0,0,0,.88)}
+  #editTx[hidden],#editRec[hidden]{display:none}
+  #ef input,#ef select,#erf input,#erf select{width:100%}
+  #erf{grid-template-columns:1fr}
+  .chk{display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--mut);text-align:left}
+  #erf .chk input{width:auto;flex:none}
 
   /* Écrans de connexion / PIN */
   #auth,#pinLock,#pinSetup{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;z-index:10;background:radial-gradient(800px 500px at 10% -10%,rgba(0,229,255,.18),transparent 60%),radial-gradient(700px 500px at 100% 100%,rgba(255,46,136,.18),transparent 60%),#000}
@@ -171,6 +174,26 @@
       <button class="primary" type="submit">Enregistrer</button>
       <button class="ghost" type="button" id="eDel">Supprimer cette opération</button>
       <button class="ghost" type="button" id="eCancel">Annuler</button>
+    </form>
+  </div>
+</div>
+
+<!-- Modification d'une opération récurrente -->
+<div id="editRec" hidden>
+  <div class="card authbox">
+    <h2>Modifier la récurrence</h2>
+    <p class="mut" id="erInfo" style="margin-top:0"></p>
+    <form id="erf">
+      <select id="erType"><option value="out">Dépense</option><option value="in">Revenu</option></select>
+      <input type="number" step="0.01" min="0" id="erAmt" placeholder="Montant (€)" required>
+      <select id="erCat"></select>
+      <input type="number" min="1" max="31" id="erDay" placeholder="Jour du mois" required>
+      <input type="text" id="erNote" maxlength="40" placeholder="Nom (ex. Loyer)">
+      <label class="chk"><input type="checkbox" id="erNow" checked> Appliquer aussi à l'opération du mois en cours</label>
+      <div class="err" id="erErr"></div>
+      <button class="primary" type="submit">Enregistrer</button>
+      <button class="ghost" type="button" id="erStop">Arrêter cette récurrence</button>
+      <button class="ghost" type="button" id="erCancel">Annuler</button>
     </form>
   </div>
 </div>
@@ -404,7 +427,7 @@ $("pinForm").onsubmit=async e=>{
 $("pinOther").onclick=()=>{const n=pendingUser;showLogin();if(n)$("aUser").value=n;$("aPass").focus()};
 
 /* ---------- Écrans ---------- */
-function hideAll(){$("auth").hidden=true;$("pinLock").hidden=true;$("pinSetup").hidden=true;$("editTx").hidden=true;$("app").hidden=true}
+function hideAll(){$("auth").hidden=true;$("pinLock").hidden=true;$("pinSetup").hidden=true;$("editTx").hidden=true;$("editRec").hidden=true;$("app").hidden=true}
 function showPinScreen(name){
   hideAll();pendingUser=name;
   $("pinWho").textContent="👤 "+name;
@@ -561,12 +584,55 @@ function renderRec(){
   $("recList").innerHTML=list.length?list.map(r=>`
     <li class="tx"><div class="m"><div>${esc(r.note||r.cat)} <small>· ${esc(r.cat)}</small></div><small>le ${r.day} de chaque mois · depuis ${r.start.slice(5)}/${r.start.slice(0,4)}</small></div>
     <b class="${r.type}">${r.type==="in"?"+":"−"}${eur(r.amount)}</b>
-    <button class="x" data-r="${esc(r.id)}" title="Arrêter">✕</button></li>`).join(""):`<div class="empty">Aucune opération récurrente</div>`;
-  $("recList").querySelectorAll(".x").forEach(b=>b.onclick=()=>{
-    if(!confirm("Arrêter cette opération récurrente ? Les opérations déjà créées sont conservées."))return;
-    db.rec=db.rec.filter(r=>r.id!==b.dataset.r);save();render();
-  });
+    <button class="x" data-re="${esc(r.id)}" title="Modifier">✎</button><button class="x" data-r="${esc(r.id)}" title="Arrêter">✕</button></li>`).join(""):`<div class="empty">Aucune opération récurrente</div>`;
+  $("recList").querySelectorAll(".x[data-r]").forEach(b=>b.onclick=()=>stopRec(b.dataset.r));
+  $("recList").querySelectorAll(".x[data-re]").forEach(b=>b.onclick=()=>openRecEdit(b.dataset.re));
 }
+function stopRec(id){
+  if(!confirm("Arrêter cette opération récurrente ? Les opérations déjà créées sont conservées."))return false;
+  db.rec=db.rec.filter(r=>r.id!==id);save();render();return true;
+}
+
+/* modification d'une récurrence */
+let editRecId=null;
+function fillERCats(sel){
+  const list=CATS[$("erType").value].slice();
+  if(sel&&!list.includes(sel))list.push(sel);
+  $("erCat").innerHTML=list.map(c=>`<option>${esc(c)}</option>`).join("");
+  if(sel)$("erCat").value=sel;
+}
+function openRecEdit(id){
+  const r=(db.rec||[]).find(x=>x.id===id);
+  if(!r)return;
+  editRecId=id;
+  $("erType").value=r.type;fillERCats(r.cat);
+  $("erAmt").value=r.amount;$("erDay").value=r.day;$("erNote").value=r.note||"";
+  $("erNow").checked=true;$("erErr").textContent="";
+  $("erInfo").textContent="Les mois passés ne changent pas. Les prochains mois utiliseront ces nouvelles valeurs.";
+  $("editRec").hidden=false;$("erAmt").focus();
+}
+$("erType").onchange=()=>fillERCats();
+$("erf").onsubmit=e=>{
+  e.preventDefault();
+  const r=(db.rec||[]).find(x=>x.id===editRecId);
+  const a=parseFloat($("erAmt").value),day=parseInt($("erDay").value,10);
+  if(!r)return;
+  if(!(a>0)){$("erErr").textContent="Saisis un montant supérieur à 0.";return}
+  if(!(day>=1&&day<=31)){$("erErr").textContent="Le jour doit être entre 1 et 31.";return}
+  r.type=$("erType").value;r.amount=a;r.cat=$("erCat").value;r.day=day;r.note=$("erNote").value.trim();
+  if($("erNow").checked){
+    /* met à jour l'opération déjà créée pour le mois en cours (les mois passés restent tels quels) */
+    const cur=today().slice(0,7);
+    db.tx.forEach(t=>{
+      if(t.recId===r.id&&t.date.slice(0,7)===cur){
+        t.type=r.type;t.amount=r.amount;t.cat=r.cat;t.note=r.note||"";t.date=dayIn(cur,r.day);
+      }
+    });
+  }
+  save();$("editRec").hidden=true;render();
+};
+$("erStop").onclick=()=>{if(stopRec(editRecId))$("editRec").hidden=true};
+$("erCancel").onclick=()=>{$("editRec").hidden=true};
 
 /* ---------- Catégories personnalisées ---------- */
 function loadCats(){
