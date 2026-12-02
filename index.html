@@ -90,8 +90,18 @@
   .banner[hidden]{display:none}
   .ystats{display:grid;gap:12px;grid-template-columns:repeat(3,1fr);margin-top:12px}
   .ystats .stat b{font-size:1.05rem}
-  #editTx,#editRec{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;z-index:9;background:rgba(0,0,0,.88)}
-  #editTx[hidden],#editRec[hidden]{display:none}
+  #editTx,#editRec,#wipeBox{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;z-index:9;background:rgba(0,0,0,.88)}
+  #editTx[hidden],#editRec[hidden],#wipeBox[hidden]{display:none}
+  #wipeBox .card{border-color:rgba(255,46,136,.6);box-shadow:0 0 18px rgba(255,46,136,.3)}
+  #wipeBox h2{color:var(--pink);text-shadow:0 0 8px rgba(255,46,136,.7)}
+  #wipeForm{grid-template-columns:1fr}
+  #wipeForm input[type=text]{width:100%;text-align:center;letter-spacing:.2em;text-transform:uppercase}
+  #wipeBox ul{text-align:left;color:var(--mut);font-size:.9rem;margin:0 0 12px;padding-left:20px;list-style:disc}
+  button.danger{color:#fff;background:linear-gradient(90deg,#ff2e88,#ff5c5c);border:0;font-weight:600;box-shadow:0 0 14px rgba(255,46,136,.6)}
+  button.danger:hover{box-shadow:0 0 22px rgba(255,46,136,.9)}
+  button.danger:disabled{opacity:.3;box-shadow:none;cursor:not-allowed}
+  button.dangerline{color:var(--pink);border-color:rgba(255,46,136,.5);background:transparent}
+  button.dangerline:hover{border-color:var(--pink);box-shadow:0 0 10px rgba(255,46,136,.5)}
   #ef input,#ef select,#erf input,#erf select{width:100%}
   #erf{grid-template-columns:1fr}
   .chk{display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--mut);text-align:left}
@@ -198,6 +208,27 @@
   </div>
 </div>
 
+<!-- Confirmation : tout effacer -->
+<div id="wipeBox" hidden>
+  <div class="card authbox">
+    <h2>⚠ Tout effacer</h2>
+    <p class="mut" style="margin-top:0">Cette action est <b style="color:var(--pink)">définitive</b> et ne peut pas être annulée. Seront supprimés pour ce compte :</p>
+    <ul>
+      <li>toutes les opérations (dépenses et revenus)</li>
+      <li>toutes les opérations récurrentes</li>
+      <li>les budgets et les catégories personnalisées</li>
+    </ul>
+    <p class="mut">Ton compte, ton mot de passe et ton code PIN sont conservés.</p>
+    <form id="wipeForm">
+      <button class="ghost" type="button" id="wipeExport">💾 Exporter une sauvegarde d'abord</button>
+      <label class="mut" for="wipeIn" style="text-align:left">Pour confirmer, tape <b style="color:var(--txt)">EFFACER</b> :</label>
+      <input type="text" id="wipeIn" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="10">
+      <button class="danger" type="submit" id="wipeGo" disabled>Tout effacer définitivement</button>
+      <button class="ghost" type="button" id="wipeCancel">Annuler</button>
+    </form>
+  </div>
+</div>
+
 <div class="wrap" id="app" hidden>
   <header>
     <div style="min-width:0"><h1>💶 Mes finances</h1><div id="who"></div></div>
@@ -300,6 +331,11 @@
     <button class="ghost" id="exCsv">Exporter (CSV)</button>
     <button class="ghost" id="imp">Importer (JSON)</button>
     <input type="file" id="file" hidden>
+  </div>
+
+  <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-color:rgba(255,46,136,.35)">
+    <span style="color:var(--mut);flex:1">Zone sensible : supprime toutes les données de ce compte.</span>
+    <button class="dangerline" id="wipeBtn" type="button">🗑 Tout effacer</button>
   </div>
 </div>
 
@@ -427,7 +463,7 @@ $("pinForm").onsubmit=async e=>{
 $("pinOther").onclick=()=>{const n=pendingUser;showLogin();if(n)$("aUser").value=n;$("aPass").focus()};
 
 /* ---------- Écrans ---------- */
-function hideAll(){$("auth").hidden=true;$("pinLock").hidden=true;$("pinSetup").hidden=true;$("editTx").hidden=true;$("editRec").hidden=true;$("app").hidden=true}
+function hideAll(){$("auth").hidden=true;$("pinLock").hidden=true;$("pinSetup").hidden=true;$("editTx").hidden=true;$("editRec").hidden=true;$("wipeBox").hidden=true;$("app").hidden=true}
 function showPinScreen(name){
   hideAll();pendingUser=name;
   $("pinWho").textContent="👤 "+name;
@@ -743,6 +779,24 @@ function renderYear(){
     <p class="mut" style="margin-bottom:0">Dépenses moyennes : ${eur(avg)} par mois</p>`;
   $("year").querySelectorAll("[data-m]").forEach(g=>g.onclick=()=>{month=g.dataset.m;render()});
 }
+
+/* ---------- Tout effacer ---------- */
+const WIPE_WORD="EFFACER";
+const wipeOk=()=>$("wipeIn").value.trim().toUpperCase()===WIPE_WORD;
+$("wipeBtn").onclick=()=>{$("wipeIn").value="";$("wipeGo").disabled=true;$("wipeBox").hidden=false;$("wipeIn").focus()};
+$("wipeIn").oninput=()=>{$("wipeGo").disabled=!wipeOk()};
+$("wipeCancel").onclick=()=>{$("wipeBox").hidden=true;$("wipeIn").value=""};
+$("wipeExport").onclick=()=>$("exJson").click();
+$("wipeForm").onsubmit=e=>{
+  e.preventDefault();
+  if(!db||!wipeOk())return;
+  db={tx:[],budgets:{},rec:[]};           // compte, mot de passe et PIN restent en place
+  loadCats();fillCats();fillRCats();      // retour aux catégories par défaut
+  save();
+  $("wipeIn").value="";$("wipeBox").hidden=true;
+  month=today().slice(0,7);render();
+  window.scrollTo(0,0);
+};
 
 /* ---------- Rappel de sauvegarde ---------- */
 function daysBetween(a,b){return Math.round((new Date(b+"T00:00")-new Date(a+"T00:00"))/864e5)}
