@@ -24,7 +24,7 @@
   .card{background:var(--card);border:1px solid rgba(0,229,255,.35);border-radius:14px;padding:16px;margin-bottom:16px;box-shadow:0 0 0 1px rgba(0,229,255,.06) inset,0 0 14px rgba(0,229,255,.18)}
   .card h2{font-size:.85rem;margin:0 0 12px;color:var(--cyan);text-shadow:0 0 8px rgba(0,229,255,.7);text-transform:uppercase;letter-spacing:1.5px}
   .grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
-  .stats{display:grid;gap:12px;grid-template-columns:repeat(3,1fr)}
+  .stats{display:grid;gap:12px;grid-template-columns:repeat(4,1fr)}
   .stat small{color:var(--mut);display:block}
   .stat b{font-size:1.5rem;text-shadow:0 0 10px currentColor}
   .in{color:var(--in)}.out{color:var(--out)}
@@ -119,7 +119,7 @@
   #who{color:var(--mut);font-size:.9rem}
   #pinIn,#psPin,#psPin2{text-align:center;letter-spacing:.4em;font-size:1.2rem}
   #pinIn::placeholder,#psPin::placeholder,#psPin2::placeholder{letter-spacing:normal;font-size:.9rem}
-  @media(max-width:520px){.stats{grid-template-columns:1fr}}
+  @media(max-width:760px){.stats{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -255,9 +255,10 @@
   </div>
 
   <div class="card stats">
-    <div class="stat"><small>Revenus</small><b class="in" id="sIn">0 €</b></div>
-    <div class="stat"><small>Dépenses</small><b class="out" id="sOut">0 €</b></div>
-    <div class="stat"><small>Solde du mois</small><b id="sBal">0 €</b></div>
+    <div class="stat"><small>Report du mois précédent</small><b id="sPrev">0 €</b></div>
+    <div class="stat"><small>Revenus du mois</small><b class="in" id="sIn">0 €</b></div>
+    <div class="stat"><small>Dépenses du mois</small><b class="out" id="sOut">0 €</b></div>
+    <div class="stat"><small>Solde (report inclus)</small><b id="sBal">0 €</b><small id="sNet" style="margin-top:2px"></small></div>
   </div>
 
   <div class="grid">
@@ -531,7 +532,7 @@ function wipe(){
   user=null;key=null;salt=null;db=null;pinRec=null;clearTimeout(idleT);
   CATS.out=DEFAULT_CATS.out.slice();CATS.in=DEFAULT_CATS.in.slice();
   ["list","budgets","chart","recList"].forEach(i=>{$(i).innerHTML=""});
-  ["sIn","sOut","sBal","who"].forEach(i=>{$(i).textContent=""});
+  ["sPrev","sIn","sOut","sBal","sNet","who"].forEach(i=>{$(i).textContent=""});
   hideAll();
 }
 /* verrouillage : demande le code PIN (ou le mot de passe s'il n'y a pas de PIN) */
@@ -849,8 +850,13 @@ function render(){
   const inc=tx.filter(t=>t.type==="in").reduce((s,t)=>s+t.amount,0);
   const out=tx.filter(t=>t.type==="out").reduce((s,t)=>s+t.amount,0);
   $("sIn").textContent=eur(inc);$("sOut").textContent=eur(out);
-  const bal=inc-out;$("sBal").textContent=eur(bal);
-  $("sBal").className=bal>=0?"in":"out";
+  /* report : solde cumulé de tous les mois précédents (positif ou négatif) */
+  const r2=n=>(Math.round(n*100)/100)||0;   // le « ||0 » évite l'affichage « -0,00 € »
+  const prev=r2(db.tx.filter(t=>t.date.slice(0,7)<month).reduce((s,t)=>s+(t.type==="in"?t.amount:-t.amount),0));
+  const net=r2(inc-out),bal=r2(prev+net);
+  $("sPrev").textContent=(prev>0?"+":"")+eur(prev);$("sPrev").className=prev>0?"in":prev<0?"out":"";
+  $("sBal").textContent=eur(bal);$("sBal").className=bal>=0?"in":"out";
+  $("sNet").textContent="dont ce mois : "+(net>0?"+":"")+eur(net);
 
   // liste
   $("list").innerHTML=tx.length?tx.map(t=>`
