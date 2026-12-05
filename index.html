@@ -301,7 +301,7 @@
 
   <div class="card">
     <h2>Opérations récurrentes (chaque mois)</h2>
-    <p class="mut" style="margin-top:0">Ajoute un loyer, un abonnement ou un salaire une seule fois : il est créé automatiquement chaque mois, au jour choisi (jour 31 = dernier jour des mois plus courts).</p>
+    <p class="mut" style="margin-top:0">Ajoute un loyer, un abonnement ou un salaire une seule fois : il est ajouté automatiquement chaque mois, le jour choisi, et n'est compté qu'à partir de ce jour (jour 31 = dernier jour des mois plus courts).</p>
     <form id="rf" class="rform">
       <select id="rType"><option value="out">Dépense</option><option value="in">Revenu</option></select>
       <input type="number" step="0.01" min="0" id="rAmt" placeholder="Montant (€)" required>
@@ -585,20 +585,36 @@ function dayIn(m,day){
   const last=new Date(y,mo,0).getDate();
   return m+"-"+String(Math.min(day,last)).padStart(2,"0");
 }
-/* crée les opérations manquantes, jusqu'au mois en cours ; renvoie true si quelque chose a été ajouté */
+/* crée les opérations récurrentes À LEUR DATE (jamais avant) ; renvoie true si quelque chose a changé */
 function applyRecurring(){
   if(!db)return false;
   db.rec=db.rec||[];
-  const cur=today().slice(0,7);let changed=false;
+  const t=today(),cur=t.slice(0,7);let changed=false;
   db.rec.forEach(r=>{
     r.gen=r.gen||[];
+    /* rattrapage : une opération créée trop tôt (date pas encore atteinte) et jamais modifiée est retirée ;
+       elle sera recréée automatiquement le jour venu */
+    db.tx.filter(x=>x.recId===r.id&&x.date>t&&x.type===r.type&&x.amount===r.amount&&x.cat===r.cat&&(x.note||"")===(r.note||"")&&x.date===dayIn(x.date.slice(0,7),r.day))
+      .forEach(x=>{db.tx=db.tx.filter(y=>y!==x);r.gen=r.gen.filter(m=>m!==x.date.slice(0,7));changed=true});
     monthsFrom(r.start,cur).forEach(m=>{
       if(r.gen.includes(m))return;
-      db.tx.push({id:Date.now()+Math.random(),type:r.type,amount:r.amount,cat:r.cat,date:dayIn(m,r.day),note:r.note||"",recId:r.id});
+      const d=dayIn(m,r.day);
+      if(d>t)return;                       // pas encore à échéance : on attend le jour J
+      db.tx.push({id:Date.now()+Math.random(),type:r.type,amount:r.amount,cat:r.cat,date:d,note:r.note||"",recId:r.id});
       r.gen.push(m);changed=true;
     });
   });
   return changed;
+}
+/* prochaine échéance (date AAAA-MM-JJ) d'une récurrence */
+function nextDue(r){
+  const t=today();let [y,m]=t.slice(0,7).split("-").map(Number);
+  for(let i=0;i<14;i++){
+    const mk=y+"-"+String(m).padStart(2,"0"),d=dayIn(mk,r.day);
+    if(mk>=r.start&&!(r.gen||[]).includes(mk)&&d>t)return d;
+    m++;if(m>12){m=1;y++}
+  }
+  return null;
 }
 function fillRCats(){
   const v=$("rCat").value,t=$("rType").value;
@@ -619,7 +635,7 @@ $("rf").onsubmit=e=>{
 function renderRec(){
   const list=db.rec||[];
   $("recList").innerHTML=list.length?list.map(r=>`
-    <li class="tx"><div class="m"><div>${esc(r.note||r.cat)} <small>· ${esc(r.cat)}</small></div><small>le ${r.day} de chaque mois · depuis ${r.start.slice(5)}/${r.start.slice(0,4)}</small></div>
+    <li class="tx"><div class="m"><div>${esc(r.note||r.cat)} <small>· ${esc(r.cat)}</small></div><small>le ${r.day} de chaque mois · depuis ${r.start.slice(5)}/${r.start.slice(0,4)}${nextDue(r)?" · prochaine : "+new Date(nextDue(r)+"T00:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):""}</small></div>
     <b class="${r.type}">${r.type==="in"?"+":"−"}${eur(r.amount)}</b>
     <button class="x" data-re="${esc(r.id)}" title="Modifier">✎</button><button class="x" data-r="${esc(r.id)}" title="Arrêter">✕</button></li>`).join(""):`<div class="empty">Aucune opération récurrente</div>`;
   $("recList").querySelectorAll(".x[data-r]").forEach(b=>b.onclick=()=>stopRec(b.dataset.r));
@@ -658,18 +674,30 @@ $("erf").onsubmit=e=>{
   if(!(day>=1&&day<=31)){$("erErr").textContent="Le jour doit être entre 1 et 31.";return}
   r.type=$("erType").value;r.amount=a;r.cat=$("erCat").value;r.day=day;r.note=$("erNote").value.trim();
   if($("erNow").checked){
-    /* met à jour l'opération déjà créée pour le mois en cours (les mois passés restent tels quels) */
-    const cur=today().slice(0,7);
-    db.tx.forEach(t=>{
-      if(t.recId===r.id&&t.date.slice(0,7)===cur){
-        t.type=r.type;t.amount=r.amount;t.cat=r.cat;t.note=r.note||"";t.date=dayIn(cur,r.day);
-      }
-    });
+    /* met à jour l'opération du mois en cours (les mois passés restent tels quels) */
+    const cur=today().slice(0,7),nd=dayIn(cur,r.day);
+    if(nd>today()){
+      /* le nouveau jour n'est pas encore arrivé : l'opération du mois est retirée, elle sera recréée le jour J */
+      db.tx=db.tx.filter(t=>!(t.recId===r.id&&t.date.slice(0,7)===cur));
+      r.gen=(r.gen||[]).filter(m=>m!==cur);
+    }else{
+      db.tx.forEach(t=>{
+        if(t.recId===r.id&&t.date.slice(0,7)===cur){
+          t.type=r.type;t.amount=r.amount;t.cat=r.cat;t.note=r.note||"";t.date=nd;
+        }
+      });
+    }
   }
+  applyRecurring();
   save();$("editRec").hidden=true;render();
 };
 $("erStop").onclick=()=>{if(stopRec(editRecId))$("editRec").hidden=true};
 $("erCancel").onclick=()=>{$("editRec").hidden=true};
+
+/* si l'app reste ouverte (ou en arrière-plan) jusqu'à un nouveau jour : les récurrentes arrivées à échéance sont ajoutées */
+document.addEventListener("visibilitychange",()=>{
+  if(!document.hidden&&key&&db){if(applyRecurring())save();render()}
+});
 
 /* ---------- Catégories personnalisées ---------- */
 function loadCats(){
